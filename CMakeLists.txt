@@ -72,5 +72,27 @@ if(TAMM_ENABLE_PYTHON)
 endif()
 
 set(CMSB_BASISSET_DIR ${CMAKE_CURRENT_SOURCE_DIR}/exachem/basis)
+
+# IRIS: ExaChem runs the DUCC-QFLOW VQE itself and evaluates each energy with IRIS "qiree" tasks
+# (iris/qiree.h -> QIR-EE libcqiree -> NWQ-Sim), in exachem/cc/ducc/qflow_iris.cpp.
+# CMakeBuild forwards only a fixed set of options to the inner ExaChem build, so the define and include
+# path travel in MODULE_CXX_FLAGS and the library in TAMM_EXTRA_LIBS (both are forwarded).
+option(USE_IRIS "Run QFLOW VQE energies as IRIS qiree tasks (requires USE_NWQSIM)" OFF)
+if(USE_IRIS)
+  if(NOT USE_NWQSIM)
+    message(FATAL_ERROR "USE_IRIS=ON requires USE_NWQSIM=ON")
+  endif()
+  if(NOT IRIS_ROOT AND DEFINED ENV{IRIS})
+    set(IRIS_ROOT $ENV{IRIS})   # exported by <iris-install>/setup.source
+  endif()
+  if(NOT IRIS_ROOT OR NOT EXISTS "${IRIS_ROOT}/include/iris/qiree.h")
+    message(FATAL_ERROR "USE_IRIS=ON: set -DIRIS_ROOT=<iris install prefix> (containing include/iris/qiree.h)")
+  endif()
+  find_library(IRIS_LIBRARY iris PATHS "${IRIS_ROOT}/lib" "${IRIS_ROOT}/lib64" NO_DEFAULT_PATH REQUIRED)
+  get_filename_component(IRIS_LIBDIR "${IRIS_LIBRARY}" DIRECTORY)
+  message(STATUS "IRIS enabled: ${IRIS_ROOT} (${IRIS_LIBRARY})")
+  list(APPEND MODULE_CXX_FLAGS -DUSE_IRIS -I${IRIS_ROOT}/include)
+  string(STRIP "${TAMM_EXTRA_LIBS} -Wl,-rpath,${IRIS_LIBDIR} ${IRIS_LIBRARY}" TAMM_EXTRA_LIBS)
+endif()
 build_cmsb_module(${CMAKE_CURRENT_LIST_DIR})
 

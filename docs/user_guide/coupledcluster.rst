@@ -199,7 +199,11 @@ The double unitary coupled-cluster formalism (DUCC) is described in the followin
    "ducc_lvl" : 2,
    "qflow_cycles" : 100,
    "qflow_threshold" : 1e-3,
-   "qflow_nproc_pc" : 0
+   "qflow_nproc_pc" : 0,
+   "qflow_backend" : "CPU",
+   "qflow_qcircuits" : true,
+   "qflow_iris_mode" : "statevector",
+   "qflow_shots" : 100000
  }
 
 :nactive_oa: ``[default=0]`` An integer that specifies the number of active occupied alpha orbitals included in the Hamiltonian H.
@@ -216,6 +220,14 @@ The double unitary coupled-cluster formalism (DUCC) is described in the followin
 :qflow_cycles: ``[default=100]`` An integer that specifies the number of QFlow cycles. A single QFlow cycle computes all of the effective Hamiltonians of a given size given by nactive_oa, nactive_ob, nactive_va, and nactive_vb and then call solvers to update the global pool of cluster amplitudes.  
 :qflow_threshold: ``[default=1e-3]`` Specifies the convergence threshold for the energy of the leading active space of the QFlow cycles. The QFlow cycles are converged when the difference between the current and previous energy is less than qflow_threshold.
 :qflow_nproc_pc: ``[default=0]`` Number of mpi processes to use to process a single combination.
+
+:qflow_backend: ``[default=CPU]`` NWQSim backend used for the VQE solve of each combination (requires an NWQSim build that provides that backend). In builds with ``USE_IRIS=ON`` it only picks the IRIS architecture when ``IRIS_ARCHS`` is not set: ``GPU`` selects ``nwqsim`` (NWQ-Sim on CUDA devices), anything else ``qiree``.
+
+:qflow_iris_mode: ``[default=statevector]`` Builds with ``USE_IRIS=ON`` only. ExaChem then runs the VQE itself, and every energy evaluation is an IRIS ``qiree`` task. With ``statevector``, QIR-EE returns NWQ-Sim's exact final state vector, and the VQE (L-BFGS with forward-difference gradients) gives the same energies as the build without IRIS. With ``shots``, energies are estimated from measurement counts as on quantum hardware (see ``qflow_shots``).
+
+:qflow_shots: ``[default=100000]`` Builds with ``USE_IRIS=ON`` and ``qflow_iris_mode=shots`` only. Every energy evaluation submits the UCCSD circuit once per measurement basis (qubit-wise commuting groups of the Jordan-Wigner Hamiltonian) as an IRIS ``qiree`` task, and estimates the energy from the shot counts. This sets the shots per basis. The optimizer is derivative-free (a derivative-based choice is replaced by COBYLA). The reported energy is a fresh estimate at the final parameters, and its shot error is printed and stored as ``energy_stderr``.
+
+:qflow_qcircuits: ``[default=true]`` Write the quantum circuit of every converged VQE solve as an OpenQASM 2.0 file, with the optimized parameters bound. Each run gets its own directory, ``qcircuits/<file_prefix>_<YYYYmmdd-HHMMSS>/``, next to the ``<file_prefix>_files`` directory. It holds ``cycleNN_combMMM.qasm`` (the UCCSD circuit NWQSim simulated) and ``cycleNN_combMMM.hamil`` (that combination's Hamiltonian in NWQSim's text format). The circuits run unchanged with NWQSim's QASM frontend, e.g. ``nwq_qasm -q cycle01_comb001.qasm``.
 
 EOMCCSD
 ~~~~~~~

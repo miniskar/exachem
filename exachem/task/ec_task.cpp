@@ -174,6 +174,7 @@ void execute_task(ExecutionContext& ec, ChemEnv& chem_env, std::string ec_arg2) 
   else if(task.ducc.first) {
     auto comp_type = task.ducc.second;
     if(comp_type == "qflow") {
+    printf("----------------------------- HERE -------------------------\n");
 #if defined(USE_NWQSIM)
       cc::ducc::ducc_qflow_driver(ec, chem_env);
 #else

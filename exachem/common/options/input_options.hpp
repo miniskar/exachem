@@ -239,6 +239,10 @@ public:
   int    qflow_cycles{100};
   double qflow_threshold{1e-3};
   int    qflow_nproc_pc{0};
+  std::string qflow_backend{"CPU"}; // NWQSim backend for the QFLOW VQE solve
+  bool        qflow_qcircuits{true}; // write each VQE circuit as OpenQASM 2.0 under qcircuits/
+  std::string qflow_iris_mode{"statevector"}; // USE_IRIS: "statevector" (exact) or "shots"
+  int         qflow_shots{100000};   // USE_IRIS "shots" mode: shots per measurement basis
   int    ccsd_maxiter{100};
   bool   freeze_atomic{false};
   int    freeze_core{0};

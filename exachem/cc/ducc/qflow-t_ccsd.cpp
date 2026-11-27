@@ -9,8 +9,13 @@
 #include "exachem/cc/ccsd/canonical/ccsd_canonical.hpp"
 #include "exachem/cc/ccsd/cd_ccsd_os_ann.hpp"
 #include "exachem/cc/ducc/ducc-t_ccsd.hpp"
+#include "exachem/cc/ducc/qflow_iris.hpp"
+#include "exachem/cc/ducc/qflow_qasm.hpp"
 #include "exachem/cholesky/cholesky_2e_driver.hpp"
 
+#include <array>
+#include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <nwqsim_qflow.hpp>
 #include <vqe_options.hpp>
@@ -753,6 +758,36 @@ void ducc_qflow_driver(ExecutionContext& ec, ChemEnv& chem_env) {
     }
   }
   ec.pg().barrier();
+
+  // Per-run directory for the VQE circuits: qcircuits/<prefix>_<YYYYmmdd-HHMMSS>[_N], next to
+  // <prefix>_files/. Rank 0 picks and creates it; every rank gets the same path.
+  cc_context.qf_circuit_dir.clear();
+  if(chem_env.ioptions.ccsd_options.qflow_qcircuits) {
+    std::array<char, 4096> dir_buf{};
+    if(rank == 0) {
+      fs::path base = fs::path(chem_env.workspace_dir).lexically_normal();
+      if(!base.has_filename()) base = base.parent_path(); // strip trailing '/'
+      base = base.parent_path() / "qcircuits";
+      const std::time_t now = std::time(nullptr);
+      char              stamp[32];
+      std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", std::localtime(&now));
+      const std::string stem = chem_env.sys_data.output_file_prefix + "_" + stamp;
+      fs::path          dir  = base / stem;
+      for(int n = 2; fs::exists(dir); ++n) dir = base / (stem + "_" + std::to_string(n));
+      std::error_code err;
+      fs::create_directories(dir, err);
+      if(err) {
+        std::cerr << "[QFlow] cannot create " << dir << ": " << err.message()
+                  << " -- circuits will not be written" << std::endl;
+      }
+      else {
+        std::strncpy(dir_buf.data(), dir.string().c_str(), dir_buf.size() - 1);
+        std::cout << "QFLOW circuits (OpenQASM 2.0) will be written to " << dir << std::endl;
+      }
+    }
+    ec.pg().broadcast(dir_buf.data(), static_cast<int>(dir_buf.size()), 0);
+    cc_context.qf_circuit_dir = dir_buf.data();
+  }
 
   // Main loop
   for(int cycle = cycle_start; cycle < cycles + 1; ++cycle) {
@@ -1574,9 +1609,41 @@ void DUCC_T_QFLOW_Driver(Scheduler& sch, ChemEnv& chem_env, const TiledIndexSpac
     // opts.initial_parameters = {0.1, 0.2, 0.3, ...}; // Must match parameter count for the ansatz
     // (UCCSD)
 
-    auto vqe_solve_t1 = std::chrono::high_resolution_clock::now();
+    const std::string& vqe_backend  = chem_env.ioptions.ccsd_options.qflow_backend;
+    auto               vqe_solve_t1 = std::chrono::high_resolution_clock::now();
+#if defined(USE_IRIS)
+    // ExaChem runs the VQE; each energy evaluation goes through IRIS qiree tasks (qflow_iris.cpp).
+    qflow_iris::Options iris_opts;
+    iris_opts.mode    = chem_env.ioptions.ccsd_options.qflow_iris_mode;
+    iris_opts.shots   = static_cast<std::uint32_t>(chem_env.ioptions.ccsd_options.qflow_shots);
+    iris_opts.backend = vqe_backend;
+    const auto iris_result = qflow_iris::run_vqe(ham_terms, nactoa * 2, opts, iris_opts);
+    const double nwqsim_energy     = iris_result.energy;
+    const bool   vqe_converged     = iris_result.converged;
+    const auto&  nwqsim_parameters = iris_result.params;
+    qfstr << "IRIS: " << iris_result.mode << " mode, VQE with " << iris_result.optimizer
+          << ", stopped: " << iris_result.stop_reason << ", " << iris_result.evaluations
+          << " energy evaluations, " << iris_result.tasks << " qiree tasks on "
+          << iris_result.iris_devices << " IRIS device(s) (IRIS_ARCHS=" << iris_result.iris_archs
+          << ")" << std::endl;
+    if(iris_opts.mode == "shots")
+      qfstr << "IRIS: " << iris_result.pauli_terms << " Pauli terms in " << iris_result.groups
+            << " measurement bases, " << iris_opts.shots << " shots each, " << iris_result.gates
+            << " ansatz gates" << std::endl
+            << std::setprecision(10) << "IRIS: energy " << nwqsim_energy << " +- "
+            << std::setprecision(2) << iris_result.energy_stderr << " (shot error)" << std::endl;
+    else
+      qfstr << "IRIS: exact state vectors from QIR-EE, " << iris_result.pauli_terms
+            << " Pauli terms, " << iris_result.gates << " ansatz gates" << std::endl;
+    sys_data.results["output"]["QFlow"]["results"]["iris_mode"] = iris_result.mode;
+    sys_data.results["output"]["QFlow"]["results"]["energy_stderr"] = iris_result.energy_stderr;
+    sys_data.results["output"]["QFlow"]["results"]["shots"]         = iris_opts.shots;
+    sys_data.results["output"]["QFlow"]["results"]["stop_reason"]   = iris_result.stop_reason;
+    sys_data.results["output"]["QFlow"]["results"]["evaluations"]   = iris_result.evaluations;
+#else
     auto [nwqsim_energy, vqe_converged, nwqsim_parameters] =
-      qflow_nwqsim(ham_terms, nactoa * 2, "CPU", opts);
+      qflow_nwqsim(ham_terms, nactoa * 2, vqe_backend, opts);
+#endif
     auto vqe_solve_t2 = std::chrono::high_resolution_clock::now();
     qflow_timers.vqe_solve_time +=
       std::chrono::duration_cast<std::chrono::duration<double>>((vqe_solve_t2 - vqe_solve_t1))
@@ -1605,6 +1672,46 @@ void DUCC_T_QFLOW_Driver(Scheduler& sch, ChemEnv& chem_env, const TiledIndexSpac
       sys_data.results["output"]["QFlow"]["results"]["xacc_order"] = XACC_order;
 
       qfstr << std::setprecision(10) << "Final Energy: " << nwqsim_energy << "" << std::endl;
+
+      // Write the circuit NWQSim simulated, with the optimized parameters bound.
+      const std::string& circuit_dir = chem_env.cc_context.qf_circuit_dir;
+      if(!circuit_dir.empty()) {
+        const int   qf_cycle = chem_env.cc_context.qf_cycle;
+        char        fname[64];
+        std::snprintf(fname, sizeof(fname), "cycle%02d_comb%03d.qasm", qf_cycle, pos);
+        const std::string  circuit_file = (fs::path(circuit_dir) / fname).string();
+        std::ostringstream hdr;
+        hdr << "ExaChem DUCC-QFLOW circuit (UCCSD ansatz, optimized parameters)\n"
+            << "run: " << sys_data.output_file_prefix << ", cycle " << qf_cycle
+            << ", combination " << pos << "\n"
+            << "occ_int_vec:";
+        for(auto v: occ_int_vec) hdr << " " << v;
+        hdr << "\nvirt_int_vec:";
+        for(auto v: virt_int_vec) hdr << " " << v;
+        hdr << "\nXACC order (qubit -> spin orbital):";
+        for(auto v: XACC_order) hdr << " " << v;
+#if defined(USE_IRIS)
+        hdr << "\nVQE: IRIS qiree tasks (IRIS_ARCHS=" << iris_result.iris_archs << "), "
+            << iris_result.mode << " mode";
+        if(iris_opts.mode == "shots")
+          hdr << ", " << iris_opts.shots << " shots per basis, energy +- "
+              << iris_result.energy_stderr;
+#else
+        hdr << "\nNWQSim backend: " << vqe_backend;
+#endif
+        const std::string ham_file = fs::path(circuit_file).replace_extension(".hamil").string();
+        try {
+          qflow_qasm::write_circuit(circuit_file, ham_terms, nactoa * 2, opts, nwqsim_parameters,
+                                    {hdr.str(), nwqsim_energy, vqe_converged});
+          qflow_qasm::write_hamiltonian(ham_file, ham_terms, hdr.str());
+          sys_data.results["output"]["QFlow"]["results"]["circuit_file"]     = circuit_file;
+          sys_data.results["output"]["QFlow"]["results"]["hamiltonian_file"] = ham_file;
+          qfstr << "Circuit: " << circuit_file << std::endl;
+        } catch(const std::exception& e) {
+          std::cerr << "[QFlow] could not write circuit " << circuit_file << ": " << e.what()
+                    << std::endl;
+        }
+      }
 
       if(qflow_print) {
         // Print the vector of pairs

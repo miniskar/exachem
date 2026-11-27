@@ -27,7 +27,7 @@ void ParseCCSDOptions::parse_check(json& jinput) {
       "lshift",   "ndiis",        "ccsd_maxiter",   "freeze",       "PRINT",
       "readt",    "writet",       "writet_iter",  "debug",
       "nactive_oa", "nactive_ob", "nactive_va", "nactive_vb", 
-      "qflow_cycles", "qflow_threshold", "qflow_nproc_pc",
+      "qflow_cycles", "qflow_threshold", "qflow_nproc_pc", "qflow_backend", "qflow_qcircuits", "qflow_shots", "qflow_iris_mode",
       "profile",      "balance_tiles",  "ext_data_path", "store_v4"};
   // clang-format on
   for(auto& el: jinput["CC"].items()) {
@@ -51,6 +51,10 @@ void ParseCCSDOptions::parse(ChemEnv& chem_env) {
   parse_option<int>(cc_options.qflow_cycles, jcc, "qflow_cycles");
   parse_option<double>(cc_options.qflow_threshold, jcc, "qflow_threshold");
   parse_option<int>(cc_options.qflow_nproc_pc, jcc, "qflow_nproc_pc");
+  parse_option<std::string>(cc_options.qflow_backend, jcc, "qflow_backend");
+  parse_option<bool>(cc_options.qflow_qcircuits, jcc, "qflow_qcircuits");
+  parse_option<int>(cc_options.qflow_shots, jcc, "qflow_shots");
+  parse_option<std::string>(cc_options.qflow_iris_mode, jcc, "qflow_iris_mode");
   parse_option<int>(cc_options.ccsd_maxiter, jcc, "ccsd_maxiter");
   parse_option<double>(cc_options.lshift, jcc, "lshift");
   parse_option<double>(cc_options.threshold, jcc, "threshold");

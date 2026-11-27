@@ -61,6 +61,7 @@ public:
 
   // QFLOW
   int qf_cycle{0};
+  std::string qf_circuit_dir; // per-run qcircuits/ directory for QFLOW QASM files (empty = off)
   int qf_ncombinations{0};
 
   // tensor files
