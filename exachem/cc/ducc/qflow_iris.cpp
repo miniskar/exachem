@@ -163,9 +163,16 @@ int iris_devices(const std::string& backend, std::string* archs) {
     static char   name[] = "ExaChem";
     static char*  argv_[] = {name, nullptr};
     static char** argv    = argv_;
-    if(iris_init(&argc, &argv, 1) == IRIS_SUCCESS) {
-      iris_device_count(&ndevs);
-      std::atexit([] { iris_finalize(); });
+    // IRIS may already be running: with EXACHEM_IRIS_PERMUTE=1, iris_permute.cpp starts it for
+    // TAMM's GPU permutes (iris_init then fails). Count only the QPU devices (QIR-EE/NWQ-Sim) the VQE runs on;
+    // IRIS_ARCHS may also hold TAMM's cuda devices.
+    if(iris_init(&argc, &argv, 1) == IRIS_SUCCESS) std::atexit([] { iris_finalize(); });
+    int all = 0;
+    iris_device_count(&all);
+    for(int d = 0; d < all; d++) {
+      int    type = 0;
+      size_t size = 0;
+      if(iris_device_info(d, iris_type, &type, &size) == IRIS_SUCCESS && (type & iris_qpu)) ndevs++;
     }
     if(have_mask) {
       sched_setaffinity(0, sizeof(mask), &mask);
